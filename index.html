@@ -41,8 +41,8 @@
   #ctrlInfo{top:74px!important}
   #score{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:stretch;font-weight:800;font-size:16px;border-radius:8px;overflow:hidden;box-shadow:0 4px 14px rgba(0,0,0,.4)}
   #score div{padding:7px 12px;background:#0d1712}
-  #score .tA{background:#2d6cff}
-  #score .tB{background:#e8353f}
+  #score .tA{background:#2d6cff;max-width:30vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #score .tB{background:#e8353f;max-width:30vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #score .num{background:#fff;color:#0b1410;min-width:64px;text-align:center}
   #score .clock{background:#c6ff3d;color:#0b1410;min-width:60px;text-align:center}
   #msg{position:absolute;top:32%;left:0;right:0;text-align:center;font-size:54px;font-weight:900;font-style:italic;text-shadow:0 4px 20px rgba(0,0,0,.6);letter-spacing:-1px}
@@ -1141,7 +1141,7 @@ function updateHUD() {
   } else $('powerWrap').classList.add('hide');
   if (V.ph === 'end' && $('overlay').classList.contains('hide')) {
     const [a, c] = V.sc, me = myTeam === 0 ? a - c : c - a;
-    showOverlay(me > 0 ? '승리!' : me < 0 ? '패배' : '무승부', `${NAMES[0]} (${TEAMS[0].name}) ${a} : ${c} ${NAMES[1]} (${TEAMS[1].name})`);
+    showOverlay(me > 0 ? '승리!' : me < 0 ? '패배' : '무승부', `${NAMES[0]} ${a} : ${c} ${NAMES[1]}`);
     showStats();
   }
 }
@@ -1368,7 +1368,7 @@ function copy(txt, ok) {
 /* =====================================================================
    6. 게임 시작 / 메인 루프
    ===================================================================== */
-// 경기에 나오는 이름과 포메이션: [김승우FC 쪽, 김유현FC 쪽]
+// 경기에 나오는 이름과 포메이션: [호스트(파랑) 쪽, 게스트(빨강) 쪽]
 let NAMES = ['플레이어', '컴퓨터'], FORMS = ['4-4-2', '4-4-2'];
 function startGame(r, opp = {}) {
   role = r; myTeam = r === 'guest' ? 1 : 0; playing = true;
@@ -1376,11 +1376,15 @@ function startGame(r, opp = {}) {
   const oppForm = FORMATIONS[opp.form] ? opp.form : FORM_NAMES[Math.floor(Math.random() * FORM_NAMES.length)];
   NAMES = r === 'guest' ? [oppName, me] : [me, oppName];
   FORMS = r === 'guest' ? [oppForm, profile.form] : [profile.form, oppForm];
-  $('names').textContent = `${NAMES[0]} (${FORMS[0]})  vs  ${NAMES[1]} (${FORMS[1]})`;
+  // 팀 이름 = 각자 입력한 닉네임 (점수판, 결과 화면, 득점 기록 모두)
+  for (let t = 0; t < 2; t++) { TEAMS[t].name = NAMES[t]; TEAMS[t].short = NAMES[t]; }
+  document.querySelector('#score .tA').textContent = NAMES[0];
+  document.querySelector('#score .tB').textContent = NAMES[1];
+  $('names').textContent = `${FORMS[0]}  vs  ${FORMS[1]}`;
   $('menu').classList.add('hide'); $('hud').classList.remove('hide');
   if (isTouch) { $('touch').classList.remove('hide'); $('help').classList.add('hide'); }
   if (r !== 'guest') { S = newState([true, r === 'host'], FORMS); kickoff(0); syncViewFromSim(); }
-  $('netInfo').textContent = r === 'solo' ? 'AI 연습경기' : r === 'host' ? '호스트 (김승우FC)' : '게스트 (김유현FC)';
+  $('netInfo').textContent = r === 'solo' ? 'AI 연습경기' : r === 'host' ? `호스트 (${NAMES[0]})` : `게스트 (${NAMES[1]})`;
   camPos.set(0, 30, (myTeam === 1 ? -1 : 1) * 44);
 }
 function syncViewFromSim() {
