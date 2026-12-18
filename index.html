@@ -175,7 +175,7 @@ function newState(human) {
   for (let t = 0; t < 2; t++) for (let i = 0; i < 11; i++) {
     players.push({ t, i, gk: i === 0, num: NUMS[i], x: 0, z: 0, vx: 0, vz: 0, rot: 0, spd: 0,
       cool: 0, stun: 0, lunge: 0, dive: 0, dvz: 0, tk: 'poke', tkDone: false, tkOk: false, runT: 0, rx: 0, rz: 0,
-      think: Math.random() * 0.3, hold: 0, tried: false, goalKick: false, throwIn: false, skill: '', skillT: 0, skDx: 1, skDz: 0, mtCD: 0 });
+      think: Math.random() * 0.3, hold: 0, tried: false, goalKick: false, throwIn: false, skill: '', skillT: 0, skDx: 1, skDz: 0, mtCD: 0, slCD: 0 });
   }
   return { players, ball: { x: 0, y: BALL_R, z: 0, vx: 0, vy: 0, vz: 0, owner: -1, last: 0, intended: -1 },
     score: [0, 0], time: MATCH_TIME, phase: 'play', phaseT: 0, kickTeam: 0,
@@ -209,7 +209,7 @@ function kickoff(kt) {
     const d = TEAMS[p.t].dir, h = FORM[p.i];
     const lx = p.gk ? -49.5 : Math.min(h[0] * 0.6 - 2, -1.5);
     Object.assign(p, { x: lx * d, z: h[1] * 0.9, vx: 0, vz: 0, rot: d > 0 ? 0 : Math.PI,
-      cool: 0, stun: 0, lunge: 0, dive: 0, runT: 0, hold: 0, tried: false, skillT: 0, mtCD: 0 });
+      cool: 0, stun: 0, lunge: 0, dive: 0, runT: 0, hold: 0, tried: false, skillT: 0, mtCD: 0, slCD: 0 });
   }
   const k = S.players[kt * 11 + 9];
   k.x = -0.7 * TEAMS[kt].dir; k.z = 0;
@@ -400,7 +400,7 @@ function shoot(p, pw, aimZ, human) {
 // 태클 종류: slide = 슬라이딩(멀리 미끄러짐, 성공률↑, 실패하면 오래 넘어짐)
 //            poke  = 짧은 태클(발만 뻗음, 범위 짧음, 실패해도 바로 일어남)
 const TACKLE = {
-  slide: { time: 0.55, speed: 11.5, reach: 1.9, success: 0.72, failStun: 0.95 },
+  slide: { time: 0.55, speed: 11.5 * 2 / 3, reach: 1.9, success: 0.5, failStun: 1.1 },   // 미끄러지는 거리: 처음의 2/3
   poke:  { time: 0.2,  speed: 4.0,  reach: 1.45, success: 0.55, failStun: 0.12 },
 };
 // 골킥: 공을 높이 띄워 하프라인 근처 동료에게 (약 47m, 최고 높이 약 11m)
@@ -460,8 +460,11 @@ function keepOutOfBox() {
     if ((q.x - edge) * d < 0 && Math.abs(q.z) < 20.6) q.x = edge;
   }
 }
+const SLIDE_RATE = { front: 0.6, side: 0.6, back: 0.125 };   // 슬라이딩 방향별 성공률
+const SLIDE_CD = 2.0;                 // 슬라이딩 태클 쿨타임(초, 쓰기 시작한 순간부터)
 function startTackle(p, type = 'poke') {
   if (p.lunge > 0 || p.stun > 0) return;
+  if (type === 'slide') { if (p.slCD > 0) return; p.slCD = SLIDE_CD; }
   const b = S.ball;
   if (hyp(b.x - p.x, b.z - p.z) < 6) p.rot = Math.atan2(b.z - p.z, b.x - p.x);
   p.tk = type; p.lunge = TACKLE[type].time; p.tkDone = false; p.tkOk = false;
@@ -511,7 +514,14 @@ function tryTackle(p) {
   if (turning(o)) { p.tkDone = true; return; }      // 마르세유 턴 중에는 태클 실패
   if (hyp(b.x - p.x, b.z - p.z) < TACKLE[p.tk].reach) {
     p.tkDone = true;
-    if (Math.random() < TACKLE[p.tk].success) { setOwner(p); p.tkOk = true; o.stun = p.tk === 'slide' ? 0.6 : 0.3; o.cool = 0.6; }
+    // 슬라이딩 성공률은 들어가는 방향으로 정함: 앞 60%, 옆 60%, 뒤 12.5%
+    let rate = TACKLE[p.tk].success;
+    if (p.tk === 'slide') {
+      const fx = Math.cos(o.rot), fz = Math.sin(o.rot), tx = p.x - o.x, tz = p.z - o.z, tl = Math.max(0.01, hyp(tx, tz));
+      const dot = (fx * tx + fz * tz) / tl;
+      rate = dot > 0.3 ? SLIDE_RATE.front : dot > -0.3 ? SLIDE_RATE.side : SLIDE_RATE.back;
+    }
+    if (Math.random() < rate) { setOwner(p); p.tkOk = true; o.stun = p.tk === 'slide' ? 0.6 : 0.3; o.cool = 0.6; }
   }
 }
 function switchPlayer(t) {
@@ -650,6 +660,7 @@ function updatePlayer(p, dt) {
   const isHuman = S.human[p.t] && S.ctrl[p.t] === gi;
   if (p.skillT > 0) p.skillT -= dt;
   if (p.mtCD > 0) p.mtCD -= dt;
+  if (p.slCD > 0) p.slCD -= dt;
   if (turning(p) || (p.skill === 'turn' && p.skillT <= 0 && p.skDone === false)) {
     // 마르세유 턴 중: 정한 방향으로 미끄러지듯 이동하며 몸 회전
     dvx = p.skDx * 5.5; dvz = p.skDz * 5.5;
@@ -765,7 +776,7 @@ function updateBall(dt) {
     }
     if (S.protect <= 0 && !p.gk && !turning(p)) {                 // 가까이 붙은 상대가 공을 뺏을 수 있음
       for (const q of S.players) {
-        if (q.t === p.t || q.stun > 0 || q.gk) continue;
+        if (q.t === p.t || q.stun > 0 || q.gk || q.lunge > 0) continue;   // 태클 중인 선수는 태클 판정으로만
         if (hyp(q.x - b.x, q.z - b.z) < 1.05) {
           const rate = (S.human[q.t] && S.ctrl[q.t] === gidx(q)) ? 0.9 : 1.3;
           if (Math.random() < rate * dt) { setOwner(q); p.stun = 0.3; p.cool = 0.4; break; }
@@ -938,7 +949,7 @@ const myMarker = makeMarker(0xffe23d), otherMarker = makeMarker(0xffffff);
 
 /* ---------- 화면 갱신: 시뮬레이션 상태(V)를 3D 모델에 반영 ---------- */
 // V = { p:[{x,z,rot,spd,lunge}], b:{x,y,z}, o, sc, tm, c, ph, m }
-const V = { cd: [0, 0], gt: -1, gk2: 'gk', p: Array.from({ length: 22 }, () => ({ x: 0, z: 0, rot: 0, spd: 0, lunge: 0 })), b: { x: 0, y: BALL_R, z: 0 }, o: -1, sc: [0, 0], tm: MATCH_TIME, c: [-1, -1], ph: 'play', m: '' };
+const V = { cd: [0, 0], sc2: [0, 0], gt: -1, gk2: 'gk', p: Array.from({ length: 22 }, () => ({ x: 0, z: 0, rot: 0, spd: 0, lunge: 0 })), b: { x: 0, y: BALL_R, z: 0 }, o: -1, sc: [0, 0], tm: MATCH_TIME, c: [-1, -1], ph: 'play', m: '' };
 const camPos = new THREE.Vector3(0, 30, 42), camLook = new THREE.Vector3();
 let lastBall = { x: 0, z: 0 };
 
@@ -991,7 +1002,7 @@ function updateHUD() {
   $('scClock').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
   if (V.m !== lastMsg) { $('msg').textContent = V.m; lastMsg = V.m; }
   const mine = V.c[myTeam];
-  $('ctrlInfo').textContent = mine >= 0 ? `${TEAMS[myTeam].short} · ${NUMS[mine % 11]}번 조종 중${keys.e ? ' · 질주' : ''}${V.cd[myTeam] > 0 ? ` · 마르세유 턴 ${V.cd[myTeam].toFixed(1)}초` : ''}` : '';
+  $('ctrlInfo').textContent = mine >= 0 ? `${TEAMS[myTeam].short} · ${NUMS[mine % 11]}번 조종 중${keys.e ? ' · 질주' : ''}${V.cd[myTeam] > 0 ? ` · 마르세유 턴 ${V.cd[myTeam].toFixed(1)}초` : ''}${V.sc2[myTeam] > 0 ? ` · 슬라이딩 ${V.sc2[myTeam].toFixed(1)}초` : ''}` : '';
   // 키퍼가 공 잡고 있을 때 남은 시간 (키퍼 머리 위)
   const gt = $('gkTimer');
   if (V.gt >= 0 && V.o >= 0) {
@@ -1186,7 +1197,7 @@ function snapshot() {
   const p = [];
   for (const q of S.players) p.push(+q.x.toFixed(2), +q.z.toFixed(2), +q.rot.toFixed(2), +q.spd.toFixed(1), poseCode(q));
   const b = S.ball;
-  return { t: 's', p, b: [+b.x.toFixed(2), +b.y.toFixed(2), +b.z.toFixed(2)], o: b.owner, cd: S.ctrl.map(i => i >= 0 ? +Math.max(0, S.players[i].mtCD).toFixed(1) : 0), gt: gkLeft(), gk2: holdKind(), sc: S.score, tm: S.time, c: S.ctrl, ph: S.phase, m: S.msgT > 0 ? S.msg : '' };
+  return { t: 's', p, b: [+b.x.toFixed(2), +b.y.toFixed(2), +b.z.toFixed(2)], o: b.owner, cd: S.ctrl.map(i => i >= 0 ? +Math.max(0, S.players[i].mtCD).toFixed(1) : 0), sc2: S.ctrl.map(i => i >= 0 ? +Math.max(0, S.players[i].slCD).toFixed(1) : 0), gt: gkLeft(), gk2: holdKind(), sc: S.score, tm: S.time, c: S.ctrl, ph: S.phase, m: S.msgT > 0 ? S.msg : '' };
 }
 function lostConnection() {
   if (!playing) return;
@@ -1213,7 +1224,7 @@ function startGame(r) {
 function syncViewFromSim() {
   S.players.forEach((q, k) => { const v = V.p[k]; v.x = q.x; v.z = q.z; v.rot = q.rot; v.spd = q.spd; v.lunge = poseCode(q); });
   Object.assign(V.b, { x: S.ball.x, y: S.ball.y, z: S.ball.z });
-  V.o = S.ball.owner; V.cd = S.ctrl.map(i => i >= 0 ? Math.max(0, S.players[i].mtCD) : 0); V.gt = gkLeft(); V.gk2 = holdKind(); V.sc = S.score; V.tm = S.time; V.c = S.ctrl; V.ph = S.phase; V.m = S.msgT > 0 ? S.msg : '';
+  V.o = S.ball.owner; V.cd = S.ctrl.map(i => i >= 0 ? Math.max(0, S.players[i].mtCD) : 0); V.sc2 = S.ctrl.map(i => i >= 0 ? Math.max(0, S.players[i].slCD) : 0); V.gt = gkLeft(); V.gk2 = holdKind(); V.sc = S.score; V.tm = S.time; V.c = S.ctrl; V.ph = S.phase; V.m = S.msgT > 0 ? S.msg : '';
 }
 function syncViewFromNet(dt) {
   if (!target) return;
@@ -1225,7 +1236,7 @@ function syncViewFromNet(dt) {
   }
   const kb = Math.min(1, dt * 18);
   V.b.x += (d.b[0] - V.b.x) * kb; V.b.y += (d.b[1] - V.b.y) * kb; V.b.z += (d.b[2] - V.b.z) * kb;
-  V.o = d.o; V.cd = d.cd || [0, 0]; V.gt = d.gt; V.gk2 = d.gk2; V.sc = d.sc; V.tm = d.tm; V.c = d.c; V.ph = d.ph; V.m = d.m;
+  V.o = d.o; V.cd = d.cd || [0, 0]; V.sc2 = d.sc2 || [0, 0]; V.gt = d.gt; V.gk2 = d.gk2; V.sc = d.sc; V.tm = d.tm; V.c = d.c; V.ph = d.ph; V.m = d.m;
 }
 
 let last = performance.now(), acc = 0, sendT = 0;
